@@ -1,0 +1,567 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VOCAL-TRACE — 音程・ビブラート・音域をリアルタイム可視化</title>
+<meta name="description" content="マイクの声をブラウザだけで解析。リアルタイム音程バー、ビブラート波形、音域診断カードまで。録音は外部送信されません。無料・登録不要。">
+<meta property="og:title" content="VOCAL-TRACE // LOCAL PITCH & RANGE LAB">
+<meta property="og:description" content="自分の声の音程・ビブラート・音域をリアルタイム可視化。100%ローカル処理、無料・登録不要。">
+<meta property="og:type" content="website">
+<style>
+:root{
+  --bg:#0a0e1a; --panel:#121830; --panel2:#0e1330; --line:#2a3260;
+  --text:#f2f5ff; --muted:#b9c2e8; --accent:#37e6ff; --accent2:#ff5fd2;
+  --green:#3dff8e; --amber:#ffd23d; --red:#ff6b6b;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--text);
+  font-family:"Hiragino Kaku Gothic ProN","Noto Sans JP",system-ui,-apple-system,"Segoe UI",sans-serif;
+  overflow-x:hidden}
+.wrap{max-width:1080px;margin:0 auto;padding:14px 14px 28px}
+header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+h1{font-size:clamp(20px,4.5vw,30px);margin:0;letter-spacing:.04em}
+h1 .sub{display:block;font-size:12px;color:var(--muted);letter-spacing:.18em;font-weight:600;margin-top:2px}
+.badge{display:inline-block;border:1px solid var(--accent);color:var(--accent);border-radius:999px;
+  padding:4px 10px;font-size:12px;font-weight:700;letter-spacing:.08em}
+.btnrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button{font:inherit;cursor:pointer;border-radius:12px;border:1px solid var(--line);
+  background:var(--panel);color:var(--text);min-height:44px;padding:10px 16px;font-weight:700}
+button:hover{border-color:var(--accent)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
+button.primary{background:var(--accent);color:#04222b;border-color:var(--accent)}
+button.on{background:var(--accent2);color:#2b0420;border-color:var(--accent2)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}
+@media(max-width:720px){.grid{grid-template-columns:1fr}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px}
+.panel h2{font-size:13px;margin:0 0 8px;color:var(--muted);letter-spacing:.14em}
+.note-big{font-size:clamp(44px,10vw,72px);font-weight:800;line-height:1.05;font-variant-numeric:tabular-nums}
+.note-sub{font-size:18px;color:var(--muted);font-variant-numeric:tabular-nums}
+.cent-wrap{margin-top:12px}
+.cent-track{position:relative;height:22px;background:var(--panel2);border:1px solid var(--line);border-radius:999px;overflow:hidden}
+.cent-zone{position:absolute;top:0;bottom:0;left:40%;width:20%;background:rgba(61,255,142,.22)}
+.cent-center{position:absolute;top:0;bottom:0;left:50%;width:2px;background:var(--muted)}
+.cent-needle{position:absolute;top:2px;bottom:2px;width:6px;margin-left:-3px;border-radius:3px;
+  background:var(--amber);left:50%;transition:left .06s linear}
+.cent-needle.good{background:var(--green);box-shadow:0 0 12px var(--green)}
+.cent-labels{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-top:4px}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.stat{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:10px}
+.stat .k{font-size:12px;color:var(--muted);letter-spacing:.08em}
+.stat .v{font-size:24px;font-weight:800;font-variant-numeric:tabular-nums}
+.stat .v small{font-size:13px;color:var(--muted);font-weight:600}
+.range-line{font-size:clamp(20px,5vw,28px);font-weight:800;font-variant-numeric:tabular-nums;margin:4px 0}
+.hint{color:var(--muted);font-size:13px;line-height:1.6}
+canvas#roll{width:100%;height:340px;display:block;background:#070b18;border:1px solid var(--line);border-radius:16px;margin-top:12px}
+@media(max-width:720px){canvas#roll{height:280px}}
+.controls{display:flex;flex-wrap:wrap;gap:16px;align-items:center;margin-top:12px}
+.controls label{font-size:13px;color:var(--muted);display:flex;align-items:center;gap:8px}
+input[type=range]{width:150px;min-height:44px;accent-color:var(--accent)}
+select{font:inherit;background:var(--panel);color:var(--text);border:1px solid var(--line);
+  border-radius:10px;min-height:44px;padding:8px}
+.keys{display:flex;gap:4px;margin-top:10px;overflow-x:auto;padding-bottom:4px}
+.key{flex:1;min-width:44px;min-height:64px;padding:6px 2px;font-size:12px;border-radius:0 0 8px 8px;
+  background:#eef1ff;color:#141a33;border:1px solid #9aa6d8;font-weight:700}
+.key.black{background:#1a2044;color:#dfe6ff;border-color:#39437a;flex:.72}
+.key.playing{background:var(--accent);color:#04222b}
+footer{margin-top:18px;color:var(--muted);font-size:13px;line-height:1.7}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+#cardPreview{max-width:100%;border-radius:12px;border:1px solid var(--line);display:none;margin-top:10px}
+@media (prefers-reduced-motion: reduce){
+  .cent-needle{transition:none}
+  .cent-needle.good{box-shadow:none}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>VOCAL-TRACE<span class="sub">LOCAL PITCH &amp; RANGE LAB</span></h1>
+  <div class="btnrow">
+    <span class="badge">100% LOCAL AUDIO</span>
+    <button id="micBtn" class="primary" aria-pressed="false">🎤 <span data-i18n="startMic">マイク開始</span></button>
+    <button id="demoBtn" aria-pressed="false"><span data-i18n="demo">デモ音声</span></button>
+    <button id="langBtn" aria-label="Switch language / 言語切替">EN</button>
+  </div>
+</header>
+
+<div class="grid">
+  <section class="panel" aria-labelledby="nowH">
+    <h2 id="nowH" data-i18n="nowNote">現在の音程</h2>
+    <div class="note-big" id="noteBig">—</div>
+    <div class="note-sub" id="noteSub" data-i18n="singHint">マイクを開始して声を出してみて</div>
+    <div class="cent-wrap">
+      <div class="cent-track" role="meter" aria-label="cent deviation" aria-valuemin="-50" aria-valuemax="50" aria-valuenow="0" id="centMeter">
+        <div class="cent-zone"></div><div class="cent-center"></div>
+        <div class="cent-needle" id="centNeedle"></div>
+      </div>
+      <div class="cent-labels"><span>-50¢ ♭</span><span id="centVal">0¢</span><span>+50¢ ♯</span></div>
+    </div>
+  </section>
+
+  <section class="panel" aria-labelledby="rangeH">
+    <h2 id="rangeH" data-i18n="range">音域チェッカー</h2>
+    <div class="range-line" id="rangeLine">— 〜 —</div>
+    <div class="hint" id="rangeHint" data-i18n="rangeHint">最低音から最高音まで、ゆっくり声を出してください。0.3秒以上続いた音だけ記録します。</div>
+    <div class="btnrow" style="margin-top:10px">
+      <button id="cardBtn" class="primary"><span data-i18n="makeCard">リザルト画像を作成</span></button>
+      <button id="resetRangeBtn"><span data-i18n="reset">リセット</span></button>
+    </div>
+    <img id="cardPreview" alt="">
+  </section>
+</div>
+
+<div class="grid" style="grid-template-columns:1fr">
+  <section class="panel" aria-labelledby="vibH" style="padding-bottom:6px">
+    <h2 id="vibH" data-i18n="vib">ビブラート＆安定度</h2>
+    <div class="stats" style="grid-template-columns:repeat(auto-fit,minmax(130px,1fr))">
+      <div class="stat"><div class="k" data-i18n="vibRate">ビブラート速度</div><div class="v" id="vibRate">— <small>Hz</small></div></div>
+      <div class="stat"><div class="k" data-i18n="vibDepth">ビブラート深さ</div><div class="v" id="vibDepth">— <small>cent</small></div></div>
+      <div class="stat"><div class="k" data-i18n="stability">ロングトーン安定度</div><div class="v" id="stability">— <small>%</small></div></div>
+      <div class="stat"><div class="k" data-i18n="volume">音量</div><div class="v" id="volume">— <small>dB</small></div></div>
+    </div>
+  </section>
+</div>
+
+<canvas id="roll" aria-label="pitch piano roll monitor"></canvas>
+
+<div class="controls">
+  <label><span data-i18n="sensitivity">マイク感度</span>
+    <input type="range" id="sens" min="-70" max="-20" step="1" value="-45" aria-label="noise gate threshold dB">
+    <span id="sensVal">-45dB</span></label>
+  <label><span data-i18n="scroll">スクロール</span>
+    <select id="scrollSel" aria-label="scroll window seconds">
+      <option value="5">5s</option><option value="8" selected>8s</option>
+    </select></label>
+  <label><span data-i18n="guideOct">ガイド音オクターブ</span>
+    <button id="octDown" aria-label="octave down">−</button>
+    <span id="octLabel">C4</span>
+    <button id="octUp" aria-label="octave up">＋</button></label>
+</div>
+<div class="keys" id="keys" role="group" aria-label="guide tone keyboard"></div>
+
+<footer>
+  <p data-i18n="privacy">録音データは外部サーバーに一切送信されません。解析はすべてこのブラウザの中で完結します。無料・登録不要。</p>
+  <p id="errMsg" role="alert" style="color:var(--red)"></p>
+</footer>
+<div class="sr" aria-live="polite" id="liveNote"></div>
+</div>
+
+<script>
+"use strict";
+/* ---------- i18n ---------- */
+const I18N={
+ ja:{startMic:"マイク開始",stopMic:"マイク停止",demo:"デモ音声",nowNote:"現在の音程",
+  singHint:"マイクを開始して声を出してみて",range:"音域チェッカー",
+  rangeHint:"最低音から最高音まで、ゆっくり声を出してください。0.3秒以上続いた音だけ記録します。",
+  makeCard:"リザルト画像を作成",reset:"リセット",vib:"ビブラート＆安定度",
+  vibRate:"ビブラート速度",vibDepth:"ビブラート深さ",stability:"ロングトーン安定度",volume:"音量",
+  sensitivity:"マイク感度",scroll:"スクロール",guideOct:"ガイド音オクターブ",
+  privacy:"録音データは外部サーバーに一切送信されません。解析はすべてこのブラウザの中で完結します。無料・登録不要。",
+  octaves:"オクターブ",micErr:"マイクを使えませんでした。ブラウザの許可を確認してください。",
+  needRange:"先に音域を測定してください（最低音と最高音を記録）",saved:"画像を保存しました",
+  yourRange:"あなたの音域",voiceType:"声質タイプ目安",nearSongs:"音域が近い曲の帯域目安"},
+ en:{startMic:"Start mic",stopMic:"Stop mic",demo:"Demo voice",nowNote:"Current pitch",
+  singHint:"Start the mic and sing",range:"Range checker",
+  rangeHint:"Sing slowly from your lowest to highest note. Only notes held 0.3s+ are recorded.",
+  makeCard:"Create result card",reset:"Reset",vib:"Vibrato & stability",
+  vibRate:"Vibrato rate",vibDepth:"Vibrato depth",stability:"Long-tone stability",volume:"Volume",
+  sensitivity:"Mic sensitivity",scroll:"Scroll",guideOct:"Guide octave",
+  privacy:"No audio ever leaves your device. All analysis runs in this browser. Free, no sign-up.",
+  octaves:"octaves",micErr:"Microphone unavailable. Check browser permission.",
+  needRange:"Measure your range first (record low and high notes)",saved:"Image saved",
+  yourRange:"Your range",voiceType:"Voice type (guide)",nearSongs:"Similar song range (guide)"}
+};
+let lang=localStorage.getItem("vocal-trace-lang")||(navigator.language.startsWith("ja")?"ja":"en");
+function t(k){return I18N[lang][k]||k}
+function applyLang(){
+  document.documentElement.lang=lang;
+  document.querySelectorAll("[data-i18n]").forEach(el=>{el.textContent=t(el.dataset.i18n)});
+  document.getElementById("langBtn").textContent=lang==="ja"?"EN":"日本語";
+  document.getElementById("micBtn").querySelector("span").textContent=micOn?t("stopMic"):t("startMic");
+  localStorage.setItem("vocal-trace-lang",lang);
+}
+
+/* ---------- note names ---------- */
+const NAMES=["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
+function midiName(m){return NAMES[((m%12)+12)%12]+(Math.floor(m/12)-1)}
+/* Japanese karaoke notation: C4=mid2C ... anchor: mid1C=C3? Common: lowC=C3? Use widely used:
+   low = C3-B3? Actually karaoke: mid1C=C4? Definitions vary; use: C2=lowC? We'll map:
+   C3=lowC, C4=mid1C, C5=mid2C, C6=hiC, C7=hihiC (Yamaha-ish karaoke convention used by many range sites:
+   mid2A=A4 is common in spec example: spec says A4 = mid2A, hiC = C6?) Spec example: mid2A / hiC.
+   That implies C5=mid2C? A4 in mid2 octave => C4=mid2C, C5=hiC. Hmm spec also card: mid1C〜hiD.
+   Adopt spec-consistent: C4=mid2C? Then mid1C=C3, hiC=C5, hiD=D5. That matches "mid2A"=A4. */
+function jpName(m){
+  const oct=Math.floor(m/12)-1, name=NAMES[((m%12)+12)%12];
+  const prefix={1:"lowlow",2:"low",3:"mid1",4:"mid2",5:"hi",6:"hihi",7:"hihihi"}[oct]||("oct"+oct);
+  return prefix+name;
+}
+function freqToMidi(f){return 69+12*Math.log2(f/440)}
+function midiToFreq(m){return 440*Math.pow(2,(m-69)/12)}
+
+/* ---------- pitch detection: autocorrelation + parabolic interpolation ---------- */
+function detectPitch(buf,sampleRate){
+  const N=buf.length;
+  let rms=0; for(let i=0;i<N;i++) rms+=buf[i]*buf[i];
+  rms=Math.sqrt(rms/N);
+  if(rms<0.003) return {freq:-1,rms};
+  const b=buf, M=N;
+  const minPeriod=Math.floor(sampleRate/1200), maxPeriod=Math.min(Math.floor(sampleRate/55),M-2);
+  const corr=new Float32Array(maxPeriod+2);
+  let best=-1,bestVal=-Infinity;
+  for(let lag=minPeriod;lag<=maxPeriod;lag++){
+    let sum=0; const lim=M-lag;
+    for(let i=0;i<lim;i++) sum+=b[i]*b[i+lag];
+    corr[lag]=sum/lim; // normalize by overlap so short lags don't win by default
+    if(corr[lag]>bestVal){bestVal=corr[lag];best=lag}
+  }
+  if(best<=0) return {freq:-1,rms};
+  // clarity: correlation relative to signal power
+  const clarity=bestVal/(rms*rms);
+  if(clarity<0.55) return {freq:-1,rms,clarity};
+  // period multiples correlate equally; take the first strong peak (true period),
+  // after the correlation has dipped, to avoid subharmonic (octave-down) errors
+  let dipped=false;
+  for(let lag=minPeriod;lag<=maxPeriod;lag++){
+    if(corr[lag]<bestVal*0.5)dipped=true;
+    if(dipped&&corr[lag]>=bestVal*0.9&&corr[lag]>=corr[lag-1]&&corr[lag]>=corr[lag+1]){
+      best=lag;break;
+    }
+  }
+  // parabolic interpolation
+  const a=corr[best-1]||corr[best], c=corr[best+1]||corr[best];
+  const shift=(a-c)/(2*(a-2*corr[best]+c)||1);
+  const period=best+shift;
+  return {freq:sampleRate/period,rms,clarity};
+}
+
+/* ---------- state ---------- */
+let micOn=false,demoOn=false,audioCtx=null,analyser=null,micStream=null;
+let history=[]; // {t, midi, vib}
+let curMidi=null,curFreq=0,curCents=0,curDb=-Infinity;
+let rangeLow=null,rangeHigh=null;
+let stableRun={note:null,start:0};
+let lastMidi=null,lastTime=0;
+const $=id=>document.getElementById(id);
+const reduced=matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+async function startMic(){
+  try{
+    micStream=await navigator.mediaDevices.getUserMedia({audio:{
+      echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+  }catch(e){ $("errMsg").textContent=t("micErr"); return; }
+  ensureCtx();
+  const src=audioCtx.createMediaStreamSource(micStream);
+  analyser=audioCtx.createAnalyser(); analyser.fftSize=4096;
+  src.connect(analyser);
+  micOn=true; demoOn=false; syncButtons();
+}
+function stopMic(){
+  if(micStream) micStream.getTracks().forEach(tr=>tr.stop());
+  micStream=null; analyser=null; micOn=false; syncButtons();
+}
+function ensureCtx(){
+  if(!audioCtx) audioCtx=new (window.AudioContext||window.webkitAudioContext)();
+  if(audioCtx.state==="suspended") audioCtx.resume();
+}
+function syncButtons(){
+  $("micBtn").setAttribute("aria-pressed",micOn);
+  $("micBtn").querySelector("span").textContent=micOn?t("stopMic"):t("startMic");
+  $("demoBtn").setAttribute("aria-pressed",demoOn);
+  $("demoBtn").classList.toggle("on",demoOn);
+}
+$("micBtn").onclick=()=>micOn?stopMic():startMic();
+$("demoBtn").onclick=()=>{ demoOn=!demoOn; if(demoOn&&micOn)stopMic(); syncButtons(); };
+$("langBtn").onclick=()=>{ lang=lang==="ja"?"en":"ja"; applyLang(); updateRangeLine(); };
+$("sens").oninput=e=>{ $("sensVal").textContent=e.target.value+"dB"; };
+$("resetRangeBtn").onclick=()=>{ rangeLow=rangeHigh=null; stableRun={note:null,start:0}; updateRangeLine(); };
+
+/* demo voice: scale + vibrato long tones, as midi over time */
+function demoMidiAt(now){
+  const cyc=24, ph=now%cyc;
+  const seg=[
+    [0,3,57,57,0],[3,5,60,60,0],[5,7,62,62,0],[7,9,64,64,0],
+    [9,13,65,65,1],[13,15,64,64,0],[15,17,67,67,0],[17,21,69,69,1],
+    [21,22.5,72,72,0],[22.5,24,57,45,0]
+  ];
+  for(const [a,b,m0,m1,vib] of seg){
+    if(ph>=a&&ph<b){
+      const k=(ph-a)/(b-a);
+      let m=m0+(m1-m0)*Math.min(1,k*3); // quick glide in
+      if(vib&&k>0.25) m+=0.35*Math.sin(2*Math.PI*5.5*(ph-a)); // ±35cent vibrato
+      return m+0.04*Math.sin(2*Math.PI*0.9*now);
+    }
+  }
+  return null;
+}
+
+/* ---------- analysis loop ---------- */
+const buf=new Float32Array(4096);
+function analyze(now){
+  let midi=null;
+  if(micOn&&analyser){
+    analyser.getFloatTimeDomainData(buf);
+    const {freq,rms}=detectPitch(buf,audioCtx.sampleRate);
+    curDb=20*Math.log10(rms+1e-9);
+    const gate=parseFloat($("sens").value);
+    if(freq>0&&curDb>=gate){
+      midi=freqToMidi(freq);
+      // octave jump suppression: if jump ~12 semitones from last and very recent, hold last
+      if(lastMidi!==null&&Math.abs(Math.abs(midi-lastMidi)-12)<0.6&&now-lastTime<0.25){
+        midi=lastMidi;
+      }
+      curFreq=freq;
+    }
+  }else if(demoOn){
+    midi=demoMidiAt(now);
+    curDb=-18; curFreq=midi?midiToFreq(midi):0;
+  }else{
+    curDb=-Infinity;
+  }
+  curMidi=midi;
+  if(midi!==null){
+    const nearest=Math.round(midi);
+    curCents=Math.round((midi-nearest)*100);
+    history.push({t:now,midi});
+    // range recording with 0.3s sustain debounce
+    if(stableRun.note===nearest){
+      if(now-stableRun.start>=0.3){
+        if(rangeLow===null||nearest<rangeLow)rangeLow=nearest;
+        if(rangeHigh===null||nearest>rangeHigh)rangeHigh=nearest;
+        updateRangeLine();
+      }
+    }else{
+      stableRun={note:nearest,start:now};
+    }
+    lastMidi=midi; lastTime=now;
+  }else{
+    stableRun={note:null,start:now};
+  }
+  const win=parseFloat($("scrollSel").value);
+  while(history.length&&history[0].t<now-win-0.5)history.shift();
+  updateReadouts(now);
+}
+
+function vibratoStats(now){
+  const pts=history.filter(p=>p.t>now-1.4);
+  if(pts.length<30)return null;
+  const mean=pts.reduce((s,p)=>s+p.midi,0)/pts.length;
+  const dev=pts.map(p=>(p.midi-mean)*100); // cents
+  // require staying on roughly one note
+  const sorted=[...dev].sort((a,b)=>a-b);
+  const p5=sorted[Math.floor(sorted.length*0.05)],p95=sorted[Math.floor(sorted.length*0.95)];
+  const depth=(p95-p5)/2;
+  if(depth<12||depth>140)return null;
+  // zero crossings of detrended (moving average removed crudely via mean)
+  let cross=0;
+  for(let i=1;i<dev.length;i++) if((dev[i-1]<0)!==(dev[i]<0))cross++;
+  const dur=pts[pts.length-1].t-pts[0].t;
+  const rate=cross/2/dur;
+  if(rate<3.5||rate>8)return null;
+  return {rate,depth};
+}
+function stabilityScore(now){
+  const pts=history.filter(p=>p.t>now-2);
+  if(pts.length<40)return null;
+  const mean=pts.reduce((s,p)=>s+p.midi,0)/pts.length;
+  if(Math.abs(mean-Math.round(mean))>0.45)return null;
+  const sd=Math.sqrt(pts.reduce((s,p)=>s+(p.midi-mean)**2,0)/pts.length)*100; // cents
+  if(sd>90)return null;
+  return Math.max(0,Math.min(100,Math.round(100-sd*1.4)));
+}
+
+let liveTimer=0;
+function updateReadouts(now){
+  if(curMidi!==null){
+    const nearest=Math.round(curMidi);
+    $("noteBig").textContent=jpName(nearest);
+    $("noteSub").textContent=midiName(nearest)+" / "+curFreq.toFixed(1)+" Hz";
+    $("centNeedle").style.left=(50+curCents)+"%";
+    $("centNeedle").classList.toggle("good",Math.abs(curCents)<=10);
+    $("centVal").textContent=(curCents>0?"+":"")+curCents+"¢";
+    $("centMeter").setAttribute("aria-valuenow",curCents);
+    if(now-liveTimer>1){liveTimer=now;$("liveNote").textContent=jpName(nearest)+" "+midiName(nearest)}
+  }else{
+    $("noteBig").textContent="—";
+    $("centNeedle").classList.remove("good");
+  }
+  const vib=vibratoStats(now);
+  $("vibRate").innerHTML=vib?vib.rate.toFixed(1)+" <small>Hz</small>":"— <small>Hz</small>";
+  $("vibDepth").innerHTML=vib?Math.round(vib.depth)+" <small>cent</small>":"— <small>cent</small>";
+  const stab=stabilityScore(now);
+  $("stability").innerHTML=stab!==null?stab+" <small>%</small>":"— <small>%</small>";
+  $("volume").innerHTML=isFinite(curDb)?Math.round(curDb)+" <small>dB</small>":"— <small>dB</small>";
+  window._vibActive=!!vib;
+}
+function updateRangeLine(){
+  if(rangeLow===null){$("rangeLine").textContent="— 〜 —";return}
+  const oct=((rangeHigh-rangeLow)/12).toFixed(1);
+  $("rangeLine").textContent=
+    jpName(rangeLow)+" 〜 "+jpName(rangeHigh)+"（"+oct+" "+t("octaves")+"）";
+}
+
+/* ---------- piano roll canvas ---------- */
+const roll=$("roll"),rctx=roll.getContext("2d");
+const MIDI_LO=36,MIDI_HI=84; // C2..C6
+function drawRoll(now){
+  const dpr=window.devicePixelRatio||1;
+  const W=roll.clientWidth,H=roll.clientHeight;
+  if(roll.width!==W*dpr){roll.width=W*dpr;roll.height=H*dpr}
+  rctx.setTransform(dpr,0,0,dpr,0,0);
+  rctx.fillStyle="#070b18";rctx.fillRect(0,0,W,H);
+  const win=parseFloat($("scrollSel").value);
+  const y=m=>H-((m-MIDI_LO)/(MIDI_HI-MIDI_LO))*H;
+  const rowH=H/(MIDI_HI-MIDI_LO);
+  // grid
+  for(let m=MIDI_LO;m<=MIDI_HI;m++){
+    const pc=m%12, black=[1,3,6,8,10].includes(pc);
+    rctx.fillStyle=pc===0?"rgba(55,230,255,.10)":black?"rgba(255,255,255,.025)":"rgba(255,255,255,.05)";
+    rctx.fillRect(0,y(m+0.5),W,rowH);
+    if(pc===0){
+      rctx.fillStyle="#8fa3e8";rctx.font="11px system-ui";
+      rctx.fillText(midiName(m)+" "+jpName(m),6,y(m)-2);
+    }
+  }
+  // range band
+  if(rangeLow!==null){
+    rctx.fillStyle="rgba(255,95,210,.08)";
+    rctx.fillRect(0,y(rangeHigh+0.5),W,y(rangeLow-0.5)-y(rangeHigh+0.5));
+  }
+  // pitch trace
+  const x=tt=>W-((now-tt)/win)*W;
+  rctx.lineWidth=3;rctx.lineJoin="round";rctx.lineCap="round";
+  let prev=null;
+  for(const p of history){
+    if(prev&&p.t-prev.t<0.12&&Math.abs(p.midi-prev.midi)<6){
+      rctx.strokeStyle=window._vibActive&&p.t>now-1.4?"#ffd23d":"#37e6ff";
+      if(!reduced){rctx.shadowColor=rctx.strokeStyle;rctx.shadowBlur=8}else rctx.shadowBlur=0;
+      rctx.beginPath();rctx.moveTo(x(prev.t),y(prev.midi));rctx.lineTo(x(p.t),y(p.midi));rctx.stroke();
+    }
+    prev=p;
+  }
+  rctx.shadowBlur=0;
+  if(curMidi!==null){
+    rctx.fillStyle="#3dff8e";
+    rctx.beginPath();rctx.arc(W-4,y(curMidi),5,0,7);rctx.fill();
+  }
+}
+let lastAnalyze=0;
+function frame(){
+  const now=performance.now()/1000;
+  if(now-lastAnalyze>=1/30){lastAnalyze=now;analyze(now)}
+  drawRoll(now);
+  requestAnimationFrame(frame);
+}
+
+/* ---------- guide tone keyboard ---------- */
+let guideOct=4; // C4 base
+function buildKeys(){
+  const wrap=$("keys");wrap.innerHTML="";
+  $("octLabel").textContent="C"+guideOct;
+  const base=(guideOct+1)*12;
+  for(let i=0;i<15;i++){
+    const m=base+i,pc=m%12,black=[1,3,6,8,10].includes(pc);
+    const b=document.createElement("button");
+    b.className="key"+(black?" black":"");
+    b.textContent=jpName(m);
+    b.setAttribute("aria-label","guide tone "+midiName(m)+" "+jpName(m));
+    b.onclick=()=>playGuide(m,b);
+    wrap.appendChild(b);
+  }
+}
+function playGuide(m,btn){
+  ensureCtx();
+  const f=midiToFreq(m),t0=audioCtx.currentTime;
+  const g=audioCtx.createGain();
+  g.gain.setValueAtTime(0,t0);
+  g.gain.linearRampToValueAtTime(0.22,t0+0.03);
+  g.gain.exponentialRampToValueAtTime(0.001,t0+1.6);
+  const o1=audioCtx.createOscillator();o1.type="sine";o1.frequency.value=f;
+  const o2=audioCtx.createOscillator();o2.type="triangle";o2.frequency.value=f*2;
+  const g2=audioCtx.createGain();g2.gain.value=0.25;
+  o1.connect(g);o2.connect(g2);g2.connect(g);g.connect(audioCtx.destination);
+  o1.start(t0);o2.start(t0);o1.stop(t0+1.7);o2.stop(t0+1.7);
+  btn.classList.add("playing");setTimeout(()=>btn.classList.remove("playing"),600);
+}
+$("octDown").onclick=()=>{guideOct=Math.max(2,guideOct-1);buildKeys()};
+$("octUp").onclick=()=>{guideOct=Math.min(6,guideOct+1);buildKeys()};
+
+/* ---------- result card ---------- */
+function voiceType(){
+  if(rangeLow===null)return"—";
+  const mid=(rangeLow+rangeHigh)/2;
+  if(lang==="ja"){
+    if(rangeHigh>=72)return"ソプラノ帯域";
+    if(mid>=62)return"アルト／メゾ帯域";
+    if(rangeHigh>=67)return"テノール帯域";
+    return"バリトン帯域";
+  }
+  if(rangeHigh>=72)return"Soprano range";
+  if(mid>=62)return"Alto/mezzo range";
+  if(rangeHigh>=67)return"Tenor range";
+  return"Baritone range";
+}
+function nearSongs(){
+  // guide bands by highest note (approximate, labeled as guide)
+  const h=rangeHigh;
+  if(lang==="ja"){
+    if(h>=74)return"YOASOBI / Ado 帯域";
+    if(h>=71)return"Official髭男dism / Mrs. GREEN APPLE 帯域";
+    if(h>=68)return"米津玄師 / King Gnu 帯域";
+    if(h>=65)return"あいみょん / Vaundy 帯域";
+    return"低音バラード帯域";
+  }
+  if(h>=74)return"YOASOBI / Ado band";
+  if(h>=71)return"Official HIGE DANdism band";
+  if(h>=68)return"Kenshi Yonezu band";
+  if(h>=65)return"Aimyon / Vaundy band";
+  return"Low ballad band";
+}
+$("cardBtn").onclick=()=>{
+  if(rangeLow===null||rangeHigh===null||rangeHigh<=rangeLow){
+    $("errMsg").textContent=t("needRange");return;
+  }
+  $("errMsg").textContent="";
+  const c=document.createElement("canvas");c.width=1200;c.height=630;
+  const g=c.getContext("2d");
+  const grad=g.createLinearGradient(0,0,1200,630);
+  grad.addColorStop(0,"#0a0e1a");grad.addColorStop(1,"#1b1140");
+  g.fillStyle=grad;g.fillRect(0,0,1200,630);
+  g.strokeStyle="#37e6ff";g.lineWidth=4;g.strokeRect(24,24,1152,582);
+  g.fillStyle="#37e6ff";g.font="700 34px system-ui";
+  g.fillText("VOCAL-TRACE // LOCAL PITCH & RANGE LAB",60,92);
+  g.fillStyle="#b9c2e8";g.font="600 30px system-ui";
+  g.fillText(t("yourRange"),60,170);
+  const oct=((rangeHigh-rangeLow)/12).toFixed(1);
+  g.fillStyle="#f2f5ff";g.font="800 92px system-ui";
+  g.fillText(jpName(rangeLow)+" 〜 "+jpName(rangeHigh),60,280);
+  g.font="700 44px system-ui";g.fillStyle="#ff5fd2";
+  g.fillText(midiName(rangeLow)+" – "+midiName(rangeHigh)+"  /  "+oct+" "+t("octaves"),60,352);
+  // range bar C2..C6
+  const bx=60,bw=1080,by=420;
+  g.fillStyle="#121830";g.fillRect(bx,by,bw,34);
+  const fx=m=>bx+((m-MIDI_LO)/(MIDI_HI-MIDI_LO))*bw;
+  g.fillStyle="#37e6ff";g.fillRect(fx(rangeLow),by,Math.max(8,fx(rangeHigh)-fx(rangeLow)),34);
+  g.fillStyle="#8fa3e8";g.font="600 22px system-ui";
+  for(let m=MIDI_LO;m<=MIDI_HI;m+=12)g.fillText(midiName(m),fx(m)-14,by+66);
+  g.fillStyle="#f2f5ff";g.font="700 36px system-ui";
+  g.fillText(t("voiceType")+": "+voiceType(),60,545);
+  g.fillStyle="#b9c2e8";g.font="600 30px system-ui";
+  g.fillText(t("nearSongs")+": "+nearSongs(),60,592);
+  const url=c.toDataURL("image/png");
+  const img=$("cardPreview");img.src=url;img.style.display="block";
+  img.alt=t("yourRange")+" "+jpName(rangeLow)+" - "+jpName(rangeHigh);
+  const a=document.createElement("a");
+  a.href=url;a.download="vocal-trace-range.png";a.click();
+  if(navigator.clipboard&&window.ClipboardItem){
+    c.toBlob(b=>{navigator.clipboard.write([new ClipboardItem({"image/png":b})]).catch(()=>{})});
+  }
+};
+
+/* init */
+applyLang();buildKeys();updateRangeLine();syncButtons();
+requestAnimationFrame(frame);
+</script>
+<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "6eab04615e0d4e8c944a2d7a89e90d4f"}'></script>
+</body>
+</html>
