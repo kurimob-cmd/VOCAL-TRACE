@@ -127,8 +127,8 @@ footer{margin-top:18px;color:var(--muted);font-size:13px;line-height:1.7}
 
 <div class="controls">
   <label><span data-i18n="sensitivity">マイク感度</span>
-    <input type="range" id="sens" min="-70" max="-20" step="1" value="-45" aria-label="noise gate threshold dB">
-    <span id="sensVal">-45dB</span></label>
+    <input type="range" id="sens" min="-60" max="-18" step="1" value="-34" aria-label="noise gate threshold dB, right picks up only nearby voice">
+    <span id="sensVal">-34dB</span></label>
   <label><span data-i18n="scroll">スクロール</span>
     <select id="scrollSel" aria-label="scroll window seconds">
       <option value="5">5s</option><option value="8" selected>8s</option>
@@ -138,6 +138,7 @@ footer{margin-top:18px;color:var(--muted);font-size:13px;line-height:1.7}
     <span id="octLabel">C4</span>
     <button id="octUp" aria-label="octave up">＋</button></label>
 </div>
+<p class="hint" data-i18n="sensHint" style="margin:8px 0 0">初期設定は近くの声だけ拾います。遠くの音や環境音も拾う場合は感度を右へ、小さい声が拾えない場合は左へ。</p>
 <div class="keys" id="keys" role="group" aria-label="guide tone keyboard"></div>
 
 <footer>
@@ -157,6 +158,7 @@ const I18N={
   makeCard:"リザルト画像を作成",reset:"リセット",vib:"ビブラート＆安定度",
   vibRate:"ビブラート速度",vibDepth:"ビブラート深さ",stability:"ロングトーン安定度",volume:"音量",
   sensitivity:"マイク感度",scroll:"スクロール",guideOct:"ガイド音オクターブ",
+  sensHint:"初期設定は近くの声だけ拾います。遠くの音や環境音も拾う場合は感度を右へ、小さい声が拾えない場合は左へ。",
   privacy:"録音データは外部サーバーに一切送信されません。解析はすべてこのブラウザの中で完結します。無料・登録不要。",
   octaves:"オクターブ",micErr:"マイクを使えませんでした。ブラウザの許可を確認してください。",
   needRange:"先に音域を測定してください（最低音と最高音を記録）",saved:"画像を保存しました",
@@ -167,6 +169,7 @@ const I18N={
   makeCard:"Create result card",reset:"Reset",vib:"Vibrato & stability",
   vibRate:"Vibrato rate",vibDepth:"Vibrato depth",stability:"Long-tone stability",volume:"Volume",
   sensitivity:"Mic sensitivity",scroll:"Scroll",guideOct:"Guide octave",
+  sensHint:"By default only a nearby voice is picked up. Move sensitivity right if distant sounds leak in, left if a quiet voice is missed.",
   privacy:"No audio ever leaves your device. All analysis runs in this browser. Free, no sign-up.",
   octaves:"octaves",micErr:"Microphone unavailable. Check browser permission.",
   needRange:"Measure your range first (record low and high notes)",saved:"Image saved",
@@ -204,7 +207,7 @@ function detectPitch(buf,sampleRate){
   const N=buf.length;
   let rms=0; for(let i=0;i<N;i++) rms+=buf[i]*buf[i];
   rms=Math.sqrt(rms/N);
-  if(rms<0.003) return {freq:-1,rms};
+  if(rms<0.0012) return {freq:-1,rms}; // floor only; the noise gate decides nearby vs distant
   const b=buf, M=N;
   const minPeriod=Math.floor(sampleRate/1200), maxPeriod=Math.min(Math.floor(sampleRate/55),M-2);
   const corr=new Float32Array(maxPeriod+2);
@@ -218,12 +221,12 @@ function detectPitch(buf,sampleRate){
   if(best<=0) return {freq:-1,rms};
   // clarity: correlation relative to signal power
   const clarity=bestVal/(rms*rms);
-  if(clarity<0.55) return {freq:-1,rms,clarity};
+  if(clarity<0.60) return {freq:-1,rms,clarity}; // reverberant distant sound is less periodic
   // period multiples correlate equally; take the first strong peak (true period),
   // after the correlation has dipped, to avoid subharmonic (octave-down) errors
   let dipped=false;
   for(let lag=minPeriod;lag<=maxPeriod;lag++){
-    if(corr[lag]<bestVal*0.5)dipped=true;
+    if(corr[lag]<bestVal*0.65)dipped=true;
     if(dipped&&corr[lag]>=bestVal*0.9&&corr[lag]>=corr[lag-1]&&corr[lag]>=corr[lag+1]){
       best=lag;break;
     }
@@ -242,6 +245,26 @@ let curMidi=null,curFreq=0,curCents=0,curDb=-Infinity;
 let rangeLow=null,rangeHigh=null;
 let stableRun={note:null,start:0};
 let lastMidi=null,lastTime=0;
+/* Nearby-voice noise gate: smoothed level must stay above the threshold
+   for 90ms to open (rejects momentary distant sounds), and the gate
+   closes 6dB lower after 180ms (hysteresis so singing is not chopped). */
+let gateOpen=false,gateAboveSince=null,gateBelowSince=null,smoothDb=-Infinity;
+function resetGate(){gateOpen=false;gateAboveSince=null;gateBelowSince=null;smoothDb=-Infinity}
+function updateGate(now,rawDb,gateDb){
+  smoothDb=isFinite(smoothDb)?smoothDb+(rawDb-smoothDb)*0.35:rawDb;
+  if(!gateOpen){
+    if(smoothDb>=gateDb&&rawDb>=gateDb-3){
+      if(gateAboveSince===null)gateAboveSince=now;
+      if(now-gateAboveSince>=0.09){gateOpen=true;gateBelowSince=null}
+    }else gateAboveSince=null;
+  }else{
+    if(smoothDb<gateDb-6){
+      if(gateBelowSince===null)gateBelowSince=now;
+      if(now-gateBelowSince>=0.18){gateOpen=false;gateAboveSince=null;gateBelowSince=null}
+    }else gateBelowSince=null;
+  }
+  return gateOpen;
+}
 const $=id=>document.getElementById(id);
 const reduced=matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -254,11 +277,12 @@ async function startMic(){
   const src=audioCtx.createMediaStreamSource(micStream);
   analyser=audioCtx.createAnalyser(); analyser.fftSize=4096;
   src.connect(analyser);
+  resetGate();
   micOn=true; demoOn=false; syncButtons();
 }
 function stopMic(){
   if(micStream) micStream.getTracks().forEach(tr=>tr.stop());
-  micStream=null; analyser=null; micOn=false; syncButtons();
+  micStream=null; analyser=null; micOn=false; resetGate(); syncButtons();
 }
 function ensureCtx(){
   if(!audioCtx) audioCtx=new (window.AudioContext||window.webkitAudioContext)();
@@ -273,7 +297,10 @@ function syncButtons(){
 $("micBtn").onclick=()=>micOn?stopMic():startMic();
 $("demoBtn").onclick=()=>{ demoOn=!demoOn; if(demoOn&&micOn)stopMic(); syncButtons(); };
 $("langBtn").onclick=()=>{ lang=lang==="ja"?"en":"ja"; applyLang(); updateRangeLine(); };
-$("sens").oninput=e=>{ $("sensVal").textContent=e.target.value+"dB"; };
+$("sens").oninput=e=>{
+  $("sensVal").textContent=e.target.value+"dB";
+  localStorage.setItem("vocal-trace-gate",e.target.value);
+};
 $("resetRangeBtn").onclick=()=>{ rangeLow=rangeHigh=null; stableRun={note:null,start:0}; updateRangeLine(); };
 
 /* demo voice: scale + vibrato long tones, as midi over time */
@@ -302,9 +329,11 @@ function analyze(now){
   if(micOn&&analyser){
     analyser.getFloatTimeDomainData(buf);
     const {freq,rms}=detectPitch(buf,audioCtx.sampleRate);
-    curDb=20*Math.log10(rms+1e-9);
+    const rawDb=20*Math.log10(rms+1e-9);
     const gate=parseFloat($("sens").value);
-    if(freq>0&&curDb>=gate){
+    const open=updateGate(now,rawDb,gate);
+    curDb=smoothDb;
+    if(freq>0&&open&&rawDb>=gate-6){
       midi=freqToMidi(freq);
       // octave jump suppression: if jump ~12 semitones from last and very recent, hold last
       if(lastMidi!==null&&Math.abs(Math.abs(midi-lastMidi)-12)<0.6&&now-lastTime<0.25){
@@ -559,6 +588,13 @@ $("cardBtn").onclick=()=>{
 };
 
 /* init */
+(function(){
+  const saved=parseFloat(localStorage.getItem("vocal-trace-gate"));
+  if(isFinite(saved)){
+    $("sens").value=Math.max(-60,Math.min(-18,saved));
+    $("sensVal").textContent=$("sens").value+"dB";
+  }
+})();
 applyLang();buildKeys();updateRangeLine();syncButtons();
 requestAnimationFrame(frame);
 </script>

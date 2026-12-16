@@ -13,7 +13,8 @@ Single HTML file, zero server, 100% local processing. No audio ever leaves your 
 - **SNS result card**: locally generates a PNG card with your range, voice-type guide, and similar song-range band (save + clipboard copy)
 - **Guide-tone keyboard**: Web Audio synth reference tones with octave shift
 - **Demo mode**: watch a virtual vibrato voice without a microphone
-- Mic sensitivity (noise gate) slider, Japanese/English toggle
+- Mic sensitivity (noise gate) slider: defaults to −34dB so only a nearby voice is picked up (smoothed level + 90ms sustain check rejects momentary distant sounds and room noise, with hysteresis). Slide left for a quiet voice; the setting is saved
+- Japanese/English toggle
 
 ## Tech
 
