@@ -67,6 +67,13 @@ select{font:inherit;background:var(--panel);color:var(--text);border:1px solid v
 footer{margin-top:18px;color:var(--muted);font-size:13px;line-height:1.7}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 #cardPreview{max-width:100%;border-radius:12px;border:1px solid var(--line);display:none;margin-top:10px}
+.hero{margin-top:14px;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px}
+.hero h2{font-size:13px;margin:0 0 8px;color:var(--muted);letter-spacing:.14em}
+.hero img{width:100%;max-width:760px;display:block;border-radius:12px;border:1px solid var(--line)}
+.hero .btnrow{margin-top:10px}
+.daily{margin-top:10px;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.daily .range-line{font-size:clamp(18px,4.5vw,24px)}
+.history{color:var(--muted);font-size:13px;line-height:1.7;margin-top:4px}
 @media (prefers-reduced-motion: reduce){
   .cent-needle{transition:none}
   .cent-needle.good{box-shadow:none}
@@ -84,6 +91,21 @@ footer{margin-top:18px;color:var(--muted);font-size:13px;line-height:1.7}
     <button id="langBtn" aria-label="Switch language / 言語切替">EN</button>
   </div>
 </header>
+
+<section class="hero" aria-labelledby="heroH">
+  <h2 id="heroH" data-i18n="heroTitle">あなたの音域カード</h2>
+  <img id="heroCard" alt="">
+  <p class="hint" id="heroHint" data-i18n="heroHint">測るとこんなカードが作れます。最低音から最高音まで声を出してみて。</p>
+  <div class="btnrow">
+    <button id="heroMicBtn" class="primary"><span data-i18n="measureNow">今すぐ音域を測る</span></button>
+    <button id="heroShareBtn"><span data-i18n="shareCard">カードをシェア</span></button>
+  </div>
+  <div class="daily" aria-live="polite">
+    <div class="hint" id="dailyTitle"></div>
+    <div class="range-line" id="dailyLine">—</div>
+    <div class="history" id="dailyHistory"></div>
+  </div>
+</section>
 
 <div class="grid">
   <section class="panel" aria-labelledby="nowH">
@@ -162,7 +184,12 @@ const I18N={
   privacy:"録音データは外部サーバーに一切送信されません。解析はすべてこのブラウザの中で完結します。無料・登録不要。",
   octaves:"オクターブ",micErr:"マイクを使えませんでした。ブラウザの許可を確認してください。",
   needRange:"先に音域を測定してください（最低音と最高音を記録）",saved:"画像を保存しました",
-  yourRange:"あなたの音域",voiceType:"声質タイプ目安",nearSongs:"音域が近い曲の帯域目安"},
+  yourRange:"あなたの音域",voiceType:"声質タイプ目安",nearSongs:"音域が近い曲の帯域目安",
+  heroTitle:"あなたの音域カード",heroHint:"測るとこんなカードが作れます。最低音から最高音まで声を出してみて。",
+  heroHintSaved:"前回の音域カードです。今日も測って最高音を更新しよう。",
+  measureNow:"今すぐ音域を測る",shareCard:"カードをシェア",sample:"サンプル",
+  todayRecord:"今日の記録",noToday:"今日はまだ記録なし。声を出して記録を作ろう",
+  pastRecords:"過去の記録",allTime:"これまでの最高音・最低音",cardCopied:"カード画像をコピーしました"},
  en:{startMic:"Start mic",stopMic:"Stop mic",demo:"Demo voice",nowNote:"Current pitch",
   singHint:"Start the mic and sing",range:"Range checker",
   rangeHint:"Sing slowly from your lowest to highest note. Only notes held 0.3s+ are recorded.",
@@ -173,7 +200,12 @@ const I18N={
   privacy:"No audio ever leaves your device. All analysis runs in this browser. Free, no sign-up.",
   octaves:"octaves",micErr:"Microphone unavailable. Check browser permission.",
   needRange:"Measure your range first (record low and high notes)",saved:"Image saved",
-  yourRange:"Your range",voiceType:"Voice type (guide)",nearSongs:"Similar song range (guide)"}
+  yourRange:"Your range",voiceType:"Voice type (guide)",nearSongs:"Similar song range (guide)",
+  heroTitle:"Your range card",heroHint:"Measure your voice to make a card like this. Sing from your lowest to highest note.",
+  heroHintSaved:"Your last range card. Measure again today and beat your high note.",
+  measureNow:"Measure my range now",shareCard:"Share card",sample:"Sample",
+  todayRecord:"Today's record",noToday:"No record yet today. Sing to set one.",
+  pastRecords:"Past records",allTime:"All-time low / high",cardCopied:"Card image copied"}
 };
 let lang=localStorage.getItem("vocal-trace-lang")||(navigator.language.startsWith("ja")?"ja":"en");
 function t(k){return I18N[lang][k]||k}
@@ -183,6 +215,8 @@ function applyLang(){
   document.getElementById("langBtn").textContent=lang==="ja"?"EN":"日本語";
   document.getElementById("micBtn").querySelector("span").textContent=micOn?t("stopMic"):t("startMic");
   localStorage.setItem("vocal-trace-lang",lang);
+  if(typeof renderHero==="function") renderHero();
+  if(typeof renderDaily==="function") renderDaily();
 }
 
 /* ---------- note names ---------- */
@@ -243,6 +277,38 @@ let micOn=false,demoOn=false,audioCtx=null,analyser=null,micStream=null;
 let history=[]; // {t, midi, vib}
 let curMidi=null,curFreq=0,curCents=0,curDb=-Infinity;
 let rangeLow=null,rangeHigh=null;
+function todayKey(){const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")}
+let daily={};
+try{daily=JSON.parse(localStorage.getItem("vocal-trace-daily")||"{}")||{}}catch(e){daily={}}
+function saveDaily(){localStorage.setItem("vocal-trace-daily",JSON.stringify(daily))}
+function recordDaily(note){
+  if(demoOn) return; // demo voice must not pollute real records
+  const k=todayKey(), cur=daily[k]||{low:note,high:note};
+  const changed=!daily[k]||note<cur.low||note>cur.high;
+  cur.low=Math.min(cur.low,note); cur.high=Math.max(cur.high,note);
+  daily[k]=cur;
+  if(changed){saveDaily(); renderDaily(); renderHero();}
+}
+function renderDaily(){
+  const k=todayKey(), cur=daily[k];
+  $("dailyTitle").textContent=t("todayRecord")+" ("+k+")";
+  $("dailyLine").textContent=cur?
+    jpName(cur.low)+" 〜 "+jpName(cur.high)+"（"+((cur.high-cur.low)/12).toFixed(1)+" "+t("octaves")+"）":
+    t("noToday");
+  const keys=Object.keys(daily).sort().reverse();
+  const past=keys.filter(x=>x!==k).slice(0,6);
+  let html="";
+  if(keys.length){
+    let lo=Infinity,hi=-Infinity;
+    keys.forEach(x=>{lo=Math.min(lo,daily[x].low);hi=Math.max(hi,daily[x].high)});
+    html=t("allTime")+": "+jpName(lo)+" 〜 "+jpName(hi);
+  }
+  if(past.length){
+    html+=(html?"<br>":"")+t("pastRecords")+": "+
+      past.map(x=>x+" "+jpName(daily[x].low)+"〜"+jpName(daily[x].high)).join(" / ");
+  }
+  $("dailyHistory").innerHTML=html;
+}
 let stableRun={note:null,start:0};
 let lastMidi=null,lastTime=0;
 /* Nearby-voice noise gate: smoothed level must stay above the threshold
@@ -301,7 +367,9 @@ $("sens").oninput=e=>{
   $("sensVal").textContent=e.target.value+"dB";
   localStorage.setItem("vocal-trace-gate",e.target.value);
 };
-$("resetRangeBtn").onclick=()=>{ rangeLow=rangeHigh=null; stableRun={note:null,start:0}; updateRangeLine(); };
+$("resetRangeBtn").onclick=()=>{ rangeLow=rangeHigh=null; stableRun={note:null,start:0}; updateRangeLine(); renderHero(); };
+$("heroMicBtn").onclick=()=>{ if(!micOn)startMic(); document.getElementById("nowH").scrollIntoView({behavior:reduced?"auto":"smooth",block:"start"}); };
+$("heroShareBtn").onclick=()=>shareCard();
 
 /* demo voice: scale + vibrato long tones, as midi over time */
 function demoMidiAt(now){
@@ -358,6 +426,7 @@ function analyze(now){
         if(rangeLow===null||nearest<rangeLow)rangeLow=nearest;
         if(rangeHigh===null||nearest>rangeHigh)rangeHigh=nearest;
         updateRangeLine();
+        recordDaily(nearest);
       }
     }else{
       stableRun={note:nearest,start:now};
@@ -546,11 +615,7 @@ function nearSongs(){
   if(h>=65)return"Aimyon / Vaundy band";
   return"Low ballad band";
 }
-$("cardBtn").onclick=()=>{
-  if(rangeLow===null||rangeHigh===null||rangeHigh<=rangeLow){
-    $("errMsg").textContent=t("needRange");return;
-  }
-  $("errMsg").textContent="";
+function makeCardCanvas(low,high,sample){
   const c=document.createElement("canvas");c.width=1200;c.height=630;
   const g=c.getContext("2d");
   const grad=g.createLinearGradient(0,0,1200,630);
@@ -559,27 +624,93 @@ $("cardBtn").onclick=()=>{
   g.strokeStyle="#37e6ff";g.lineWidth=4;g.strokeRect(24,24,1152,582);
   g.fillStyle="#37e6ff";g.font="700 34px system-ui";
   g.fillText("VOCAL-TRACE // LOCAL PITCH & RANGE LAB",60,92);
+  if(sample){
+    g.fillStyle="#ffd23d";g.font="800 34px system-ui";
+    g.fillText(t("sample"),980,92);
+  }
   g.fillStyle="#b9c2e8";g.font="600 30px system-ui";
   g.fillText(t("yourRange"),60,170);
-  const oct=((rangeHigh-rangeLow)/12).toFixed(1);
+  const oct=((high-low)/12).toFixed(1);
   g.fillStyle="#f2f5ff";g.font="800 92px system-ui";
-  g.fillText(jpName(rangeLow)+" 〜 "+jpName(rangeHigh),60,280);
+  g.fillText(jpName(low)+" 〜 "+jpName(high),60,280);
   g.font="700 44px system-ui";g.fillStyle="#ff5fd2";
-  g.fillText(midiName(rangeLow)+" – "+midiName(rangeHigh)+"  /  "+oct+" "+t("octaves"),60,352);
-  // range bar C2..C6
+  g.fillText(midiName(low)+" – "+midiName(high)+"  /  "+oct+" "+t("octaves"),60,352);
   const bx=60,bw=1080,by=420;
   g.fillStyle="#121830";g.fillRect(bx,by,bw,34);
   const fx=m=>bx+((m-MIDI_LO)/(MIDI_HI-MIDI_LO))*bw;
-  g.fillStyle="#37e6ff";g.fillRect(fx(rangeLow),by,Math.max(8,fx(rangeHigh)-fx(rangeLow)),34);
+  g.fillStyle="#37e6ff";g.fillRect(fx(low),by,Math.max(8,fx(high)-fx(low)),34);
   g.fillStyle="#8fa3e8";g.font="600 22px system-ui";
   for(let m=MIDI_LO;m<=MIDI_HI;m+=12)g.fillText(midiName(m),fx(m)-14,by+66);
+  const saveLow=rangeLow,saveHigh=rangeHigh; rangeLow=low; rangeHigh=high;
   g.fillStyle="#f2f5ff";g.font="700 36px system-ui";
   g.fillText(t("voiceType")+": "+voiceType(),60,545);
   g.fillStyle="#b9c2e8";g.font="600 30px system-ui";
   g.fillText(t("nearSongs")+": "+nearSongs(),60,592);
+  rangeLow=saveLow; rangeHigh=saveHigh;
+  return c;
+}
+function savedRange(){
+  const keys=Object.keys(daily).sort().reverse();
+  if(!keys.length)return null;
+  // most recent day's range, widened to all-time for the card
+  let lo=Infinity,hi=-Infinity;
+  keys.forEach(x=>{lo=Math.min(lo,daily[x].low);hi=Math.max(hi,daily[x].high)});
+  return {low:lo,high:hi};
+}
+function renderHero(){
+  const img=$("heroCard"); if(!img)return;
+  let low,high,sample=false;
+  if(rangeLow!==null&&rangeHigh!==null&&rangeHigh>rangeLow){low=rangeLow;high=rangeHigh}
+  else{
+    const sv=savedRange();
+    if(sv&&sv.high>sv.low){low=sv.low;high=sv.high}
+    else{low=48;high=69;sample=true} // mid1C..mid2A sample
+  }
+  const c=makeCardCanvas(low,high,sample);
+  img.src=c.toDataURL("image/png");
+  img.alt=t("yourRange")+" "+jpName(low)+" - "+jpName(high)+(sample?" ("+t("sample")+")":"");
+  $("heroHint").textContent=sample?t("heroHint"):t("heroHintSaved");
+}
+function shareCard(){
+  let low=rangeLow,high=rangeHigh;
+  if(low===null||high===null||high<=low){
+    const sv=savedRange();
+    if(sv){low=sv.low;high=sv.high}
+  }
+  if(low===null||high===null||high<=low){$("errMsg").textContent=t("needRange");return}
+  $("errMsg").textContent="";
+  const c=makeCardCanvas(low,high,false);
+  const text=t("yourRange")+" "+jpName(low)+" 〜 "+jpName(high)+" #VOCALTRACE";
+  const url=location.origin+location.pathname;
+  function download(){
+    const a=document.createElement("a");
+    a.href=c.toDataURL("image/png");a.download="vocal-trace-range.png";a.click();
+    if(navigator.clipboard&&window.ClipboardItem){
+      c.toBlob(b=>{if(b)navigator.clipboard.write([new ClipboardItem({"image/png":b})]).then(()=>{$("errMsg").textContent=t("cardCopied")}).catch(()=>{})});
+    }
+  }
+  if(navigator.share&&navigator.canShare&&c.toBlob){
+    c.toBlob(b=>{
+      if(!b){download();return}
+      const file=new File([b],"vocal-trace-range.png",{type:"image/png"});
+      if(navigator.canShare({files:[file]})){
+        navigator.share({title:"VOCAL-TRACE",text:text+" "+url,files:[file]}).catch(()=>{});
+      }else if(navigator.share){
+        navigator.share({title:"VOCAL-TRACE",text:text,url:url}).catch(()=>{});
+      }else download();
+    });
+  }else download();
+}
+$("cardBtn").onclick=()=>{
+  if(rangeLow===null||rangeHigh===null||rangeHigh<=rangeLow){
+    $("errMsg").textContent=t("needRange");return;
+  }
+  $("errMsg").textContent="";
+  const c=makeCardCanvas(rangeLow,rangeHigh,false);
   const url=c.toDataURL("image/png");
   const img=$("cardPreview");img.src=url;img.style.display="block";
   img.alt=t("yourRange")+" "+jpName(rangeLow)+" - "+jpName(rangeHigh);
+  renderHero();
   const a=document.createElement("a");
   a.href=url;a.download="vocal-trace-range.png";a.click();
   if(navigator.clipboard&&window.ClipboardItem){
@@ -595,7 +726,11 @@ $("cardBtn").onclick=()=>{
     $("sensVal").textContent=$("sens").value+"dB";
   }
 })();
-applyLang();buildKeys();updateRangeLine();syncButtons();
+(function(){
+  const cur=daily[todayKey()];
+  if(cur){rangeLow=cur.low;rangeHigh=cur.high}
+})();
+applyLang();buildKeys();updateRangeLine();syncButtons();renderHero();renderDaily();
 requestAnimationFrame(frame);
 </script>
 <script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "6eab04615e0d4e8c944a2d7a89e90d4f"}'></script>

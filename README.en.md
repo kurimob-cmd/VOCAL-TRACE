@@ -25,3 +25,6 @@ Single HTML file, zero server, 100% local processing. No audio ever leaves your 
 ## Usage
 
 Open `index.html` in a browser, press "Start mic", and sing. Free, no sign-up.
+
+- Range card shown first (sample before measuring, your own card after), with image sharing
+- Today's low/high notes saved per date in localStorage, with past records and all-time range (demo voice is not recorded)
